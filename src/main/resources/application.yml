@@ -40,6 +40,25 @@ python-parser:
   connect-timeout: ${PYTHON_PARSER_CONNECT_TIMEOUT:5s}
   read-timeout: ${PYTHON_PARSER_READ_TIMEOUT:900s}
 
+paper-chat:
+  search:
+    default-limit: ${PAPER_CHAT_DEFAULT_LIMIT:10}
+    max-limit: ${PAPER_CHAT_MAX_LIMIT:20}
+    min-section-results: ${PAPER_CHAT_MIN_SECTION_RESULTS:3}
+    snippet-length: ${PAPER_CHAT_SNIPPET_LENGTH:800}
+    section-summary-length: ${PAPER_CHAT_SECTION_SUMMARY_LENGTH:1200}
+    max-context-length: ${PAPER_CHAT_MAX_CONTEXT_LENGTH:8000}
+
+ai:
+  dashscope:
+    base-url: ${DASHSCOPE_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions}
+    api-key: ${DASHSCOPE_API_KEY:}
+    model: ${DASHSCOPE_MODEL:qwen-plus}
+    temperature: ${DASHSCOPE_TEMPERATURE:0.3}
+    max-tokens: ${DASHSCOPE_MAX_TOKENS:2048}
+    connect-timeout: ${DASHSCOPE_CONNECT_TIMEOUT:10s}
+    read-timeout: ${DASHSCOPE_READ_TIMEOUT:180s}
+
 knife4j:
   enable: true
   setting:

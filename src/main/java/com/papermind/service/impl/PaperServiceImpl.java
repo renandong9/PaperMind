@@ -220,7 +220,7 @@ public class PaperServiceImpl implements PaperService {
         return paper;
     }
 
-    private void validateParseResponse(PdfParseResponse response) {
+    private static void validateParseResponse(PdfParseResponse response) {
         if (response.getPageCount() == null || response.getPageCount() < 0) {
             throw new BusinessException(
                     HttpStatus.BAD_GATEWAY.value(),
@@ -241,6 +241,7 @@ public class PaperServiceImpl implements PaperService {
         }
 
         Set<Integer> pageNumbers = new HashSet<>();
+        long extractedTextLength = 0;
         for (PdfPageDTO page : response.getPages()) {
             if (page == null
                     || page.getPageNumber() == null
@@ -257,6 +258,15 @@ public class PaperServiceImpl implements PaperService {
                         "PDF parser returned duplicate page numbers"
                 );
             }
+            if (page.getText() != null) {
+                extractedTextLength += page.getText().trim().length();
+            }
+        }
+        if (extractedTextLength == 0) {
+            throw new BusinessException(
+                    HttpStatus.BAD_GATEWAY.value(),
+                    "PDF parser returned no readable text"
+            );
         }
         validateSections(response.getSections(), response.getPageCount());
     }
@@ -312,7 +322,7 @@ public class PaperServiceImpl implements PaperService {
                 .toList();
     }
 
-    private void validateSections(List<PdfSectionDTO> sections, int pageCount) {
+    private static void validateSections(List<PdfSectionDTO> sections, int pageCount) {
         if (sections == null) {
             return;
         }
