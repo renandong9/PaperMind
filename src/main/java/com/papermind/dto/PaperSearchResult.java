@@ -13,6 +13,8 @@ public class PaperSearchResult {
 
     String sectionTitle;
 
+    String sectionType;
+
     Integer pageNumber;
 
     Integer startPage;

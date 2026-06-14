@@ -633,6 +633,11 @@ def find_section_headings(page_lines: list[list[str]]) -> list[Heading]:
                 continue
 
             number, title = match.groups()
+            # A wrapped body sentence can leave a lowercase word such as
+            # "experiments" on its own line. Unnumbered paper headings are
+            # normally title-cased or uppercase, so reject that false positive.
+            if not number and title[:1].islower():
+                continue
             normalized_title = re.sub(r"\s+", " ", title.strip())
             canonical_title = normalized_title.rstrip("s").lower()
             section_type = SECTION_TYPES.get(

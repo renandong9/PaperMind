@@ -129,7 +129,8 @@ public class PaperChatServiceImpl implements PaperChatService {
     }
 
     private String formatSourceLabel(PaperSearchResult source) {
-        if ("section".equals(source.getSourceType())) {
+        if ("section".equals(source.getSourceType())
+                || "chunk".equals(source.getSourceType())) {
             String pageRange = source.getStartPage() == null
                     ? ""
                     : "，第" + source.getStartPage()

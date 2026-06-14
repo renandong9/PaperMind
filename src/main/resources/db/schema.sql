@@ -136,3 +136,33 @@ CREATE TABLE IF NOT EXISTS paper_reference
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_unicode_ci
   COMMENT = 'Paper bibliography references';
+
+CREATE TABLE IF NOT EXISTS paper_chunk
+(
+    id            BIGINT        NOT NULL AUTO_INCREMENT COMMENT 'Primary key',
+    paper_id      BIGINT        NOT NULL COMMENT 'Paper ID',
+    section_id    BIGINT        NULL COMMENT 'Source paper_section ID',
+    section_title VARCHAR(1024) NOT NULL COMMENT 'Non-empty source section title',
+    section_type  VARCHAR(50)   NOT NULL COMMENT 'Normalized section type',
+    start_page    INT           NOT NULL COMMENT 'First page covered by this chunk',
+    end_page      INT           NOT NULL COMMENT 'Last page covered by this chunk',
+    content       LONGTEXT      NOT NULL COMMENT 'Chunk text',
+    content_clean LONGTEXT      NOT NULL COMMENT 'Normalized text for retrieval and deduplication',
+    token_count   INT           NOT NULL COMMENT 'Estimated token count',
+    order_index   INT           NOT NULL COMMENT 'Chunk order within the paper',
+    source_type   VARCHAR(20)   NOT NULL DEFAULT 'SECTION' COMMENT 'SECTION or PAGE',
+    created_at    DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_paper_chunk_order (paper_id, order_index),
+    KEY idx_chunk_paper_type (paper_id, section_type),
+    KEY idx_chunk_section (section_id),
+    CONSTRAINT fk_paper_chunk_paper
+        FOREIGN KEY (paper_id) REFERENCES paper (id)
+            ON DELETE CASCADE,
+    CONSTRAINT fk_paper_chunk_section
+        FOREIGN KEY (section_id) REFERENCES paper_section (id)
+            ON DELETE SET NULL
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci
+  COMMENT = 'Post-processed chunks used by paper question answering';

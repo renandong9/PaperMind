@@ -7,15 +7,21 @@ import com.papermind.dto.PdfPageDTO;
 import com.papermind.dto.PdfParseResponse;
 import com.papermind.dto.PdfSectionDTO;
 import com.papermind.entity.Paper;
+import com.papermind.entity.PaperChunkEntity;
 import com.papermind.entity.PaperPage;
 import com.papermind.entity.PaperParseStatus;
 import com.papermind.entity.PaperReference;
 import com.papermind.entity.PaperSection;
 import com.papermind.mapper.PaperMapper;
+import com.papermind.mapper.PaperChunkMapper;
 import com.papermind.mapper.PaperPageMapper;
 import com.papermind.mapper.PaperReferenceMapper;
 import com.papermind.mapper.PaperSectionMapper;
 import com.papermind.service.PaperService;
+import com.papermind.postprocess.PaperChunk;
+import com.papermind.postprocess.PaperParsePostProcessResult;
+import com.papermind.postprocess.PaperParsePostProcessor;
+import com.papermind.postprocess.ProcessedSection;
 import com.papermind.storage.MinioStorageService;
 import com.papermind.vo.PaperDetailVO;
 import com.papermind.vo.PaperPageVO;
@@ -59,8 +65,10 @@ public class PaperServiceImpl implements PaperService {
     private final PaperPageMapper paperPageMapper;
     private final PaperSectionMapper paperSectionMapper;
     private final PaperReferenceMapper paperReferenceMapper;
+    private final PaperChunkMapper paperChunkMapper;
     private final MinioStorageService minioStorageService;
     private final PdfParserClient pdfParserClient;
+    private final PaperParsePostProcessor postProcessor;
     private final TransactionTemplate transactionTemplate;
 
     public PaperServiceImpl(
@@ -68,16 +76,20 @@ public class PaperServiceImpl implements PaperService {
             PaperPageMapper paperPageMapper,
             PaperSectionMapper paperSectionMapper,
             PaperReferenceMapper paperReferenceMapper,
+            PaperChunkMapper paperChunkMapper,
             MinioStorageService minioStorageService,
             PdfParserClient pdfParserClient,
+            PaperParsePostProcessor postProcessor,
             PlatformTransactionManager transactionManager
     ) {
         this.paperMapper = paperMapper;
         this.paperPageMapper = paperPageMapper;
         this.paperSectionMapper = paperSectionMapper;
         this.paperReferenceMapper = paperReferenceMapper;
+        this.paperChunkMapper = paperChunkMapper;
         this.minioStorageService = minioStorageService;
         this.pdfParserClient = pdfParserClient;
+        this.postProcessor = postProcessor;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -272,10 +284,17 @@ public class PaperServiceImpl implements PaperService {
     }
 
     private void persistParseResult(Paper paper, PdfParseResponse response) {
-        List<PaperPage> pages = toPageEntities(paper.getId(), response.getPages());
+        PaperParsePostProcessResult processed = postProcessor.process(paper.getId(), response);
+        if (processed.chunks().isEmpty()) {
+            throw new BusinessException(
+                    HttpStatus.BAD_GATEWAY.value(),
+                    "PDF parser returned no usable text after post-processing"
+            );
+        }
+        List<PaperPage> pages = toPageEntities(paper.getId(), processed.pages());
         List<PaperSection> sections = toSectionEntities(
                 paper.getId(),
-                response.getSections()
+                processed.sections()
         );
         List<PaperReference> references = toReferenceEntities(
                 paper.getId(),
@@ -287,6 +306,12 @@ public class PaperServiceImpl implements PaperService {
             }
             if (!sections.isEmpty()) {
                 paperSectionMapper.insert(sections);
+            }
+            List<PaperChunkEntity> chunks = toChunkEntities(
+                    paper.getId(), processed.chunks(), sections
+            );
+            if (!chunks.isEmpty()) {
+                paperChunkMapper.insert(chunks);
             }
             if (!references.isEmpty()) {
                 paperReferenceMapper.insert(references);
@@ -329,24 +354,14 @@ public class PaperServiceImpl implements PaperService {
 
         Set<Integer> sectionOrders = new HashSet<>();
         for (PdfSectionDTO section : sections) {
-            if (section == null
-                    || section.getTitle() == null
-                    || section.getTitle().isBlank()
-                    || section.getSectionOrder() == null
-                    || section.getSectionOrder() < 1
-                    || section.getLevel() == null
-                    || section.getLevel() < 1
-                    || section.getStartPage() == null
-                    || section.getEndPage() == null
-                    || section.getStartPage() < 1
-                    || section.getEndPage() < section.getStartPage()
-                    || section.getEndPage() > pageCount) {
+            if (section == null) {
                 throw new BusinessException(
                         HttpStatus.BAD_GATEWAY.value(),
                         "PDF parser returned invalid section data"
                 );
             }
-            if (!sectionOrders.add(section.getSectionOrder())) {
+            if (section.getSectionOrder() != null
+                    && !sectionOrders.add(section.getSectionOrder())) {
                 throw new BusinessException(
                         HttpStatus.BAD_GATEWAY.value(),
                         "PDF parser returned duplicate section orders"
@@ -357,29 +372,76 @@ public class PaperServiceImpl implements PaperService {
 
     private List<PaperSection> toSectionEntities(
             Long paperId,
-            List<PdfSectionDTO> sectionDTOs
+            List<ProcessedSection> processedSections
     ) {
-        if (sectionDTOs == null || sectionDTOs.isEmpty()) {
+        if (processedSections == null || processedSections.isEmpty()) {
             return Collections.emptyList();
         }
 
         LocalDateTime now = LocalDateTime.now();
-        return sectionDTOs.stream()
-                .map(sectionDTO -> {
+        return processedSections.stream()
+                .map(processed -> {
                     PaperSection section = new PaperSection();
                     section.setPaperId(paperId);
-                    section.setSectionType(sectionDTO.getSectionType());
-                    section.setTitle(sectionDTO.getTitle());
-                    section.setSectionOrder(sectionDTO.getSectionOrder());
-                    section.setLevel(sectionDTO.getLevel());
-                    section.setStartPage(sectionDTO.getStartPage());
-                    section.setEndPage(sectionDTO.getEndPage());
-                    section.setContent(sectionDTO.getContent());
+                    section.setSectionType(processed.sectionType().name());
+                    section.setTitle(processed.title());
+                    section.setSectionOrder(processed.orderIndex());
+                    section.setLevel(processed.level());
+                    section.setStartPage(processed.startPage());
+                    section.setEndPage(processed.endPage());
+                    section.setContent(processed.contentClean());
                     section.setCreatedAt(now);
                     section.setUpdatedAt(now);
                     return section;
                 })
                 .toList();
+    }
+
+    private List<PaperChunkEntity> toChunkEntities(
+            Long paperId,
+            List<PaperChunk> chunks,
+            List<PaperSection> persistedSections
+    ) {
+        if (chunks == null || chunks.isEmpty()) {
+            return Collections.emptyList();
+        }
+        LocalDateTime now = LocalDateTime.now();
+        return chunks.stream().map(chunk -> {
+            PaperChunkEntity entity = new PaperChunkEntity();
+            entity.setPaperId(paperId);
+            entity.setSectionId(resolveSectionId(chunk.sectionId(), persistedSections));
+            entity.setSectionTitle(chunk.sectionTitle());
+            entity.setSectionType(chunk.sectionType().name());
+            entity.setStartPage(chunk.startPage());
+            entity.setEndPage(chunk.endPage());
+            entity.setContent(chunk.content());
+            entity.setContentClean(chunk.contentClean());
+            entity.setTokenCount(chunk.tokenCount());
+            entity.setOrderIndex(chunk.orderIndex());
+            entity.setSourceType(chunk.sourceType());
+            entity.setCreatedAt(now);
+            return entity;
+        }).toList();
+    }
+
+    private Long resolveSectionId(String sourceId, List<PaperSection> sections) {
+        if (sourceId == null) {
+            return null;
+        }
+        int separator = sourceId.lastIndexOf('-');
+        if (separator < 0) {
+            return null;
+        }
+        try {
+            int sourceOrder = Integer.parseInt(sourceId.substring(separator + 1));
+            return sections.stream()
+                    .filter(section -> section.getSectionOrder() == sourceOrder)
+                    .map(PaperSection::getId)
+                    .findFirst()
+                    .orElse(null);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     private List<PaperReference> toReferenceEntities(
